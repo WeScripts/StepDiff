@@ -1,0 +1,16 @@
+{
+  "port": 3049,
+  "host": "0.0.0.0",
+  "relayUrl": "http://localhost:3045",
+  "watchRoot": ".",
+  "storageDir": ".stepdiff",
+  "maxFileBytes": 1048576,
+  "ignore": [
+    "**/.git/**",
+    "**/.stepdiff/**",
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/*.log"
+  ]
+}

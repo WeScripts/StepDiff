@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.stepdiff/
+.env
+*.log
+.DS_Store
