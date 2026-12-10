@@ -1,6 +1,24 @@
 # StepDiff — Step-Linked File Snapshot Replay
 
-A lightweight local file-watcher and step-by-step diff/revert workbench that links workspace file changes to active **Relay** `task_id + step` runs—without touching Git.
+[![License: MIT](https://img.shields.io/badge/License-MIT-zinc.svg)](./LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6.svg)](./tsconfig.json)
+[![React + Vite](https://img.shields.io/badge/React-19%20%7C%20Vite%206-646CFF.svg)](./vite.config.ts)
+[![Tests](https://img.shields.io/badge/Vitest-3%20passing-10B981.svg)](./vitest.config.ts)
+
+A lightweight local file-watcher and step-by-step diff/revert workbench that links workspace file changes to active **[Relay](https://github.com/WeScripts/Relay)** `task_id + step` runs—without touching Git.
+
+## Ecosystem
+
+- **[Relay](https://github.com/WeScripts/Relay)** — Protocol-driven, tool-agnostic AI coding agent monitor, step journal, and velocity dashboard.
+- **[Relay-MCP](https://github.com/WeScripts/Relay-MCP)** — Native Model Context Protocol (MCP) stdio bridge for emitting Relay step events.
+- **StepDiff** (this repo) — Zero-Git, step-linked file snapshot replay and safe step-level diff/revert workbench.
+
+## Documentation
+
+- [Changelog](./CHANGELOG.md)
+- [Contributing Guide](./CONTRIBUTING.md)
+- [Security Policy](./SECURITY.md)
+- [Code of Conduct](./CODE_OF_CONDUCT.md)
 
 ## Features
 
@@ -15,6 +33,10 @@ A lightweight local file-watcher and step-by-step diff/revert workbench that lin
 npm install
 npm run dev
 ```
+
+Or use the cross-platform launchers:
+- Windows: `start.bat`
+- macOS / Linux: `./start.sh`
 
 Open **`http://localhost:3049`** in your browser.
 
