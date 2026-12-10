@@ -6,11 +6,24 @@ interface DiffViewerProps {
   diff: FileDiffPayload | null;
   canRevert: boolean;
   onRevertFile: (path: string) => void;
+  mode?: 'unified' | 'split';
+  onModeChange?: (mode: 'unified' | 'split') => void;
 }
 
-export function DiffViewer({ diff, canRevert, onRevertFile }: DiffViewerProps) {
-  const [mode, setMode] = useState<'unified' | 'split'>('unified');
+export function DiffViewer({
+  diff,
+  canRevert,
+  onRevertFile,
+  mode: controlledMode,
+  onModeChange,
+}: DiffViewerProps) {
+  const [internalMode, setInternalMode] = useState<'unified' | 'split'>('unified');
   const [copied, setCopied] = useState(false);
+  const mode = controlledMode ?? internalMode;
+  const setMode = (next: 'unified' | 'split') => {
+    setInternalMode(next);
+    onModeChange?.(next);
+  };
 
   if (!diff) {
     return (

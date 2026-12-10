@@ -100,4 +100,12 @@ export class BlobStore {
     }
     return runs.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
   }
+
+  deleteRun(taskId: string): boolean {
+    const safeId = taskId.replace(/[^a-zA-Z0-9._-]+/g, '_');
+    const file = path.join(this.runsDir, `${safeId}.json`);
+    if (!fs.existsSync(file)) return false;
+    fs.unlinkSync(file);
+    return true;
+  }
 }

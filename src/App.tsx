@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Download,
+  FileText,
   GitCompareArrows,
   Moon,
   Pause,
@@ -8,6 +10,7 @@ import {
   Radio,
   RotateCcw,
   Sun,
+  Trash2,
 } from 'lucide-react';
 import type {
   FileDiffPayload,
@@ -15,6 +18,11 @@ import type {
   RunManifest,
   WatcherStatus,
 } from './types';
+import {
+  buildMarkdownDiffReport,
+  buildUnifiedPatchBundle,
+  triggerDiffDownload,
+} from './lib/exportDiff';
 import { StepScrubber } from './features/scrubber/StepScrubber';
 import { ChangedFilesTree } from './features/tree/ChangedFilesTree';
 import { DiffViewer } from './features/diff/DiffViewer';
@@ -29,12 +37,14 @@ export default function App() {
   const [selectedStep, setSelectedStep] = useState<number | 'all'>('all');
   const [diffs, setDiffs] = useState<FileDiffPayload[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [diffMode, setDiffMode] = useState<'unified' | 'split'>('unified');
   const [conflicts, setConflicts] = useState<RevertConflict[]>([]);
   const [pendingRevertTarget, setPendingRevertTarget] = useState<{
     step: number;
     path?: string;
   } | null>(null);
   const [banner, setBanner] = useState<string>('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const loadRunsAndStatus = useCallback(async () => {
     try {
@@ -45,7 +55,9 @@ export default function App() {
       if (runsRes.ok) {
         const data = (await runsRes.json()) as { runs: RunManifest[] };
         setRuns(data.runs);
-        setSelectedTaskId((prev) => prev ?? data.runs[0]?.task_id ?? null);
+        setSelectedTaskId((prev) =>
+          prev && data.runs.some((r) => r.task_id === prev) ? prev : data.runs[0]?.task_id ?? null
+        );
       }
     } catch {
       // ignore initial offline error
@@ -70,6 +82,19 @@ export default function App() {
           );
         });
         setSelectedTaskId((prev) => prev ?? updated.task_id);
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener('run:deleted', (evt) => {
+      try {
+        const { task_id } = JSON.parse((evt as MessageEvent).data) as { task_id: string };
+        setRuns((prev) => {
+          const next = prev.filter((r) => r.task_id !== task_id);
+          setSelectedTaskId((curr) => (curr === task_id ? next[0]?.task_id ?? null : curr));
+          return next;
+        });
       } catch {
         // ignore
       }
@@ -108,7 +133,9 @@ export default function App() {
       .then((data: { diffs?: FileDiffPayload[] }) => {
         const list = data.diffs || [];
         setDiffs(list);
-        setSelectedPath((prev) => (prev && list.some((d) => d.path === prev) ? prev : list[0]?.path ?? null));
+        setSelectedPath((prev) =>
+          prev && list.some((d) => d.path === prev) ? prev : list[0]?.path ?? null
+        );
       })
       .catch(() => setDiffs([]));
   }, [activeRun, selectedStep]);
@@ -125,6 +152,53 @@ export default function App() {
         : activeRun?.steps.find((s) => s.step === selectedStep) ?? null,
     [activeRun, selectedStep]
   );
+
+  // Keyboard shortcuts: /, [, ], j, k, u, s, Esc
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && conflicts.length > 0) {
+        setConflicts([]);
+        setPendingRevertTarget(null);
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'u') {
+        setDiffMode('unified');
+      } else if (e.key === 's') {
+        setDiffMode('split');
+      } else if (e.key === 'j' && diffs.length > 0) {
+        const idx = diffs.findIndex((d) => d.path === selectedPath);
+        const next = diffs[Math.min(diffs.length - 1, idx + 1)];
+        if (next) setSelectedPath(next.path);
+      } else if (e.key === 'k' && diffs.length > 0) {
+        const idx = diffs.findIndex((d) => d.path === selectedPath);
+        const prev = diffs[Math.max(0, idx - 1)];
+        if (prev) setSelectedPath(prev.path);
+      } else if ((e.key === '[' || e.key === ']') && activeRun && activeRun.steps.length > 0) {
+        const stepNums = activeRun.steps.map((s) => s.step);
+        if (selectedStep === 'all') {
+          setSelectedStep(e.key === ']' ? stepNums[0] : stepNums[stepNums.length - 1]);
+        } else {
+          const idx = stepNums.indexOf(selectedStep);
+          const nextIdx = e.key === ']' ? idx + 1 : idx - 1;
+          if (nextIdx >= 0 && nextIdx < stepNums.length) {
+            setSelectedStep(stepNums[nextIdx]);
+          } else {
+            setSelectedStep('all');
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeRun, conflicts.length, diffs, selectedPath, selectedStep]);
 
   const toggleTheme = () => {
     setDark((prev) => {
@@ -144,6 +218,15 @@ export default function App() {
     const endpoint = status.paused ? '/api/watcher/resume' : '/api/watcher/pause';
     const res = await fetch(endpoint, { method: 'POST' });
     if (res.ok) setStatus((await res.json()) as WatcherStatus);
+  }
+
+  async function deleteRun(taskId: string) {
+    if (!window.confirm(`Delete captured run "${taskId}"?`)) return;
+    const res = await fetch(`/api/runs/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+    if (res.ok) {
+      setBanner(`Deleted run "${taskId}".`);
+      void loadRunsAndStatus();
+    }
   }
 
   async function executeRevert(
@@ -183,6 +266,8 @@ export default function App() {
     void loadRunsAndStatus();
   }
 
+  const stepLabel = selectedStep === 'all' ? 'whole-run' : `step-${selectedStep}`;
+
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Header */}
@@ -204,14 +289,49 @@ export default function App() {
             {status?.relayConnected ? 'Relay SSE Connected' : 'Local Watcher'}
           </span>
 
-          {status && (
-            <span className="hidden font-mono text-[11px] text-slate-400 md:inline">
-              {status.trackedFiles} tracked files
+          {status?.activeTaskId && (
+            <span className="hidden rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-[11px] text-indigo-700 lg:inline dark:bg-indigo-950/60 dark:text-indigo-300">
+              active: {status.activeTaskId}#{status.activeStep ?? 1}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {activeRun && diffs.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerDiffDownload(
+                    `stepdiff-${activeRun.task_id}-${stepLabel}.patch`,
+                    buildUnifiedPatchBundle(diffs),
+                    'text/x-diff;charset=utf-8'
+                  )
+                }
+                className="hidden h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                title="Export unified .patch"
+              >
+                <Download className="h-3.5 w-3.5" />
+                .patch
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerDiffDownload(
+                    `stepdiff-${activeRun.task_id}-${stepLabel}.md`,
+                    buildMarkdownDiffReport(activeRun, stepLabel, diffs),
+                    'text/markdown;charset=utf-8'
+                  )
+                }
+                className="hidden h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                title="Export Markdown diff report"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                .md
+              </button>
+            </>
+          )}
+
           {selectedStep !== 'all' && diffs.length > 0 && (
             <button
               type="button"
@@ -229,7 +349,7 @@ export default function App() {
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
           >
             {status?.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-            {status?.paused ? 'Resume Watcher' : 'Pause Watcher'}
+            {status?.paused ? 'Resume' : 'Pause'}
           </button>
 
           <button
@@ -268,24 +388,36 @@ export default function App() {
               runs.map((run) => {
                 const active = run.task_id === selectedTaskId;
                 return (
-                  <button
+                  <div
                     key={run.task_id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedTaskId(run.task_id);
-                      setSelectedStep('all');
-                    }}
-                    className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                    className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-colors ${
                       active
                         ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
                         : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
                     }`}
                   >
-                    <div className="truncate font-mono font-semibold">{run.task_id}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-400">
-                      {run.agent} · {run.steps.length} step(s)
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTaskId(run.task_id);
+                        setSelectedStep('all');
+                      }}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="truncate font-mono font-semibold">{run.task_id}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">
+                        {run.agent} · {run.steps.length} step(s)
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void deleteRun(run.task_id)}
+                      title={`Delete run ${run.task_id}`}
+                      className="rounded p-1 text-slate-400 opacity-0 transition-opacity hover:text-rose-600 group-hover:opacity-100 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 );
               })
             )}
@@ -316,6 +448,7 @@ export default function App() {
                   diffs={diffs}
                   selectedPath={selectedPath}
                   onSelectPath={setSelectedPath}
+                  searchInputRef={searchInputRef}
                 />
                 <DiffViewer
                   diff={activeDiff}
@@ -325,6 +458,8 @@ export default function App() {
                       void executeRevert(selectedStep, p);
                     }
                   }}
+                  mode={diffMode}
+                  onModeChange={setDiffMode}
                 />
               </div>
             </>

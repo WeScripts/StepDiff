@@ -481,9 +481,36 @@ export function createStepDiffApp(options: StepDiffAppOptions = {}) {
 
     if (result.reverted.length > 0) {
       broadcast('run:updated', store.loadRun(req.params.taskId));
+      if (process.env.VITEST !== 'true') {
+        void fetch(`${relayUrl.replace(/\/$/, '')}/api/posts`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            schema: 1,
+            task_id: run.task_id,
+            agent: 'StepDiff',
+            channel: run.channel || run.task_id,
+            role: 'ops',
+            step: stepNum,
+            phase: 'meta',
+            status: 'note',
+            text: `[Ops] Reverted ${result.reverted.join(', ')} from step ${stepNum}`,
+            created_at: new Date().toISOString(),
+            idempotency_key: `${run.task_id}:${stepNum}:meta:revert-${Date.now()}`,
+          }),
+        }).catch(() => {});
+      }
     }
 
     res.status(result.ok ? 200 : 409).json(result);
+  });
+
+  app.delete('/api/runs/:taskId', (req, res) => {
+    const deleted = store.deleteRun(req.params.taskId);
+    if (!deleted) return res.status(404).json({ error: 'Run not found.' });
+    broadcast('run:deleted', { task_id: req.params.taskId });
+    broadcast('watcher:status', getStatus());
+    res.json({ ok: true, task_id: req.params.taskId });
   });
 
   app.post('/api/watcher/pause', (_req, res) => {

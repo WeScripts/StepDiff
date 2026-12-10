@@ -94,5 +94,13 @@ describe('StepDiff server & revert engine', () => {
       .send({ path: 'app.ts', mode: 'reverse-patch' });
     expect(patchRevert.status).toBe(200);
     expect(fs.readFileSync(filePath, 'utf8')).toBe(initial.replace('line12\n', 'line12-step2\n'));
+
+    // Delete run
+    const delRes = await request(runtime.app).delete('/api/runs/conflict-run');
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.ok).toBe(true);
+
+    const afterDel = await request(runtime.app).get('/api/runs/conflict-run');
+    expect(afterDel.status).toBe(404);
   });
 });
